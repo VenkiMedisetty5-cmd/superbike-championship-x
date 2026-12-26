@@ -1,0 +1,7 @@
+@import "tailwindcss";
+
+html, body, #root { height: 100%; margin: 0; }
+body { background: #050510; color: #fff; font-family: system-ui, sans-serif; overflow: hidden; }
+* { box-sizing: border-box; }
+button { touch-action: manipulation; }
+canvas { display: block; }
