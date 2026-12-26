@@ -44,6 +44,8 @@ export default function Game({ mode, env, car, color, upgrades, track, onEnd }) 
   const crashedCd = useRef(0)
   const shake = useRef(0)
   const hudAccum = useRef(0)
+  const camTarget = useRef(new THREE.Vector3())
+  const camLook = useRef(new THREE.Vector3())
   const ended = useRef(false)
   const lap = useRef(0)
   const lapProgress = useRef(0) // cumulative meters along track
@@ -63,6 +65,9 @@ export default function Game({ mode, env, car, color, upgrades, track, onEnd }) 
   const aiState = useRef([])
   const playerBikeRef = useRef()
   const playerWheelRefs = useRef([])
+  const smokeRefs = useRef([])
+  const smokeState = useRef(Array.from({ length: 8 }, () => ({ age: 999, x: 0, y: 0, z: 0 })))
+  const smokeTimer = useRef(0)
   const obsRefs = useRef([])
   const obsState = useRef([])
 
@@ -288,6 +293,36 @@ export default function Game({ mode, env, car, color, upgrades, track, onEnd }) 
     // wheel spin
     wheelRot.current += (sp / WHEEL_R) * dt
 
+    // exhaust smoke spawn/update
+    smokeTimer.current += dt
+    const smokeArr = smokeState.current
+    for (const p of smokeArr) { if (p.age < 2) p.age += dt }
+    if (Math.abs(sp) > 8 && smokeTimer.current > 0.12) {
+      smokeTimer.current = 0
+      const free = smokeArr.find(p => p.age >= 2)
+      if (free) {
+        const lx = 0.32, lz = -0.9
+        free.x = pos.current.x + lx * Math.cos(yaw.current) + lz * Math.sin(yaw.current)
+        free.y = 0.35
+        free.z = pos.current.z - lx * Math.sin(yaw.current) + lz * Math.cos(yaw.current)
+        free.age = 0
+      }
+    }
+    for (let i = 0; i < smokeArr.length; i++) {
+      const p = smokeArr[i]
+      const m = smokeRefs.current[i]
+      if (!m) continue
+      if (p.age >= 2) { m.visible = false; continue }
+      m.visible = true
+      p.y += 0.6 * dt
+      p.x += (Math.random() - 0.5) * 0.4 * dt
+      p.z += (Math.random() - 0.5) * 0.4 * dt
+      m.position.set(p.x, p.y, p.z)
+      const s = 0.18 + p.age * 0.25
+      m.scale.set(s, s, s)
+      if (m.material) m.material.opacity = Math.max(0, 0.45 - p.age * 0.22)
+    }
+
     // distance & score
     if (sp > 0) {
       distance.current += sp * dt
@@ -426,17 +461,20 @@ export default function Game({ mode, env, car, color, upgrades, track, onEnd }) 
       if (wheels && wheels[1]) wheels[1].rotation.x = a.wheelRot
     }
 
-    // camera follow
+    // camera follow (reuse vectors to avoid GC)
     const camDist = 9
     const camHeight = 4.5
     const shakeOff = shake.current > 0 ? (Math.random() - 0.5) * 0.3 : 0
-    const targetCamPos = new THREE.Vector3(
+    const ct = camTarget.current
+    ct.set(
       pos.current.x - Math.sin(yaw.current) * camDist,
       camHeight + shakeOff,
       pos.current.z - Math.cos(yaw.current) * camDist
     )
-    camera.position.lerp(targetCamPos, 0.12)
-    camera.lookAt(pos.current.x, 1.2, pos.current.z)
+    camera.position.lerp(ct, 0.12)
+    const cl = camLook.current
+    cl.set(pos.current.x, 1.2, pos.current.z)
+    camera.lookAt(cl)
     if (shake.current > 0) shake.current -= dt
 
     // engine audio
@@ -485,49 +523,86 @@ export default function Game({ mode, env, car, color, upgrades, track, onEnd }) 
   const startPt = wp[0]
 
   const shadowProps = quality === 'low' ? {} : { castShadow: true, receiveShadow: true }
+  const shadowSize = quality === 'high' ? 2048 : (quality === 'medium' ? 1024 : 512)
 
   function BikeMesh({ bikeColor, rimColor, number, isPlayer }) {
     return (
       <group>
-        {/* chassis */}
-        <mesh position={[0, 0.45, 0]} castShadow>
-          <boxGeometry args={[0.55, 0.35, 1.7]} />
-          <meshStandardMaterial color={bikeColor} metalness={0.5} roughness={0.4} />
+        {/* chassis lower */}
+        <mesh position={[0, 0.32, 0]} castShadow>
+          <boxGeometry args={[0.5, 0.22, 1.85]} />
+          <meshStandardMaterial color={bikeColor} metalness={0.55} roughness={0.35} />
+        </mesh>
+        {/* engine block */}
+        <mesh position={[0, 0.28, 0.1]} castShadow>
+          <boxGeometry args={[0.42, 0.26, 0.7]} />
+          <meshStandardMaterial color="#1a1a1a" metalness={0.8} roughness={0.4} />
         </mesh>
         {/* tank */}
-        <mesh position={[0, 0.62, 0.1]} castShadow>
-          <boxGeometry args={[0.45, 0.2, 0.9]} />
+        <mesh position={[0, 0.58, 0.05]} castShadow>
+          <boxGeometry args={[0.4, 0.22, 0.95]} />
           <meshStandardMaterial color={bikeColor} metalness={0.6} roughness={0.3} />
         </mesh>
         {/* seat */}
-        <mesh position={[0, 0.72, -0.45]} castShadow>
-          <boxGeometry args={[0.4, 0.12, 0.6]} />
-          <meshStandardMaterial color="#111" roughness={0.8} />
+        <mesh position={[0, 0.68, -0.5]} castShadow>
+          <boxGeometry args={[0.36, 0.12, 0.6]} />
+          <meshStandardMaterial color="#0a0a0a" roughness={0.9} />
         </mesh>
-        {/* front wheel */}
-        <mesh ref={el => { if (isPlayer && el) playerWheelRefs.current[0] = el }} position={[0, 0.32, 0.85]} rotation={[0, 0, Math.PI/2]} castShadow>
-          <cylinderGeometry args={[WHEEL_R, WHEEL_R, 0.18, 16]} />
-          <meshStandardMaterial color={rimColor} metalness={0.7} roughness={0.3} />
+        {/* tail */}
+        <mesh position={[0, 0.55, -0.85]} castShadow>
+          <boxGeometry args={[0.3, 0.18, 0.35]} />
+          <meshStandardMaterial color={bikeColor} metalness={0.5} roughness={0.35} />
         </mesh>
-        {/* rear wheel */}
-        <mesh ref={el => { if (isPlayer && el) playerWheelRefs.current[1] = el }} position={[0, 0.32, -0.75]} rotation={[0, 0, Math.PI/2]} castShadow>
-          <cylinderGeometry args={[WHEEL_R, WHEEL_R, 0.22, 16]} />
-          <meshStandardMaterial color={rimColor} metalness={0.7} roughness={0.3} />
+        {/* front wheel + tire */}
+        <group position={[0, 0.32, 0.85]}>
+          <mesh rotation={[0, 0, Math.PI/2]} castShadow ref={el => { if (isPlayer && el) playerWheelRefs.current[0] = el }}>
+            <cylinderGeometry args={[WHEEL_R, WHEEL_R, 0.2, 20]} />
+            <meshStandardMaterial color={rimColor} metalness={0.75} roughness={0.25} />
+          </mesh>
+          <mesh rotation={[0, 0, Math.PI/2]}>
+            <torusGeometry args={[WHEEL_R, 0.06, 10, 24]} />
+            <meshStandardMaterial color="#0a0a0a" roughness={0.95} />
+          </mesh>
+        </group>
+        {/* rear wheel + tire */}
+        <group position={[0, 0.32, -0.75]}>
+          <mesh rotation={[0, 0, Math.PI/2]} castShadow ref={el => { if (isPlayer && el) playerWheelRefs.current[1] = el }}>
+            <cylinderGeometry args={[WHEEL_R, WHEEL_R, 0.24, 20]} />
+            <meshStandardMaterial color={rimColor} metalness={0.75} roughness={0.25} />
+          </mesh>
+          <mesh rotation={[0, 0, Math.PI/2]}>
+            <torusGeometry args={[WHEEL_R, 0.06, 10, 24]} />
+            <meshStandardMaterial color="#0a0a0a" roughness={0.95} />
+          </mesh>
+        </group>
+        {/* forks */}
+        <mesh position={[-0.12, 0.55, 0.55]} rotation={[0.35, 0, 0]} castShadow>
+          <cylinderGeometry args={[0.03, 0.03, 0.7, 8]} />
+          <meshStandardMaterial color="#888" metalness={0.9} roughness={0.2} />
+        </mesh>
+        <mesh position={[0.12, 0.55, 0.55]} rotation={[0.35, 0, 0]} castShadow>
+          <cylinderGeometry args={[0.03, 0.03, 0.7, 8]} />
+          <meshStandardMaterial color="#888" metalness={0.9} roughness={0.2} />
         </mesh>
         {/* handlebars */}
-        <mesh position={[0, 0.85, 0.95]} castShadow>
-          <boxGeometry args={[0.9, 0.06, 0.06]} />
-          <meshStandardMaterial color="#333" metalness={0.8} />
+        <mesh position={[0, 0.82, 0.55]} castShadow>
+          <boxGeometry args={[0.85, 0.05, 0.05]} />
+          <meshStandardMaterial color="#222" metalness={0.85} roughness={0.2} />
         </mesh>
         {/* exhaust */}
-        <mesh position={[0.32, 0.3, -0.9]} castShadow>
-          <cylinderGeometry args={[0.06, 0.08, 0.7, 8]} />
-          <meshStandardMaterial color="#555" metalness={0.9} roughness={0.2} />
+        <mesh position={[0.3, 0.28, -0.95]} rotation={[0.2, 0, 0.1]} castShadow>
+          <cylinderGeometry args={[0.05, 0.07, 0.75, 10]} />
+          <meshStandardMaterial color="#666" metalness={0.9} roughness={0.2} />
         </mesh>
         {/* number plate */}
-        <mesh position={[0, 0.95, 1.0]} >
-          <planeGeometry args={[0.35, 0.2]} />
+        <mesh position={[0, 0.92, 0.6]}>
+          <planeGeometry args={[0.32, 0.18]} />
           <meshBasicMaterial color="#fff" />
+        </mesh>
+        {/* headlight */}
+        <mesh position={[0, 0.48, 1.0]}>
+          <sphereGeometry args={[0.07, 12, 12]} />
+          <meshStandardMaterial color="#fff" emissive="#fff" emissiveIntensity={1.2} />
         </mesh>
       </group>
     )
@@ -540,21 +615,30 @@ export default function Game({ mode, env, car, color, upgrades, track, onEnd }) 
         <group key={s.key} position={[s.mx, 0, s.mz]} rotation={[0, s.yaw, 0]}>
           <mesh position={[0, -0.1, 0]} receiveShadow>
             <boxGeometry args={[trackData.width, 0.2, s.len + 0.1]} />
-            <meshStandardMaterial color={roadColor} roughness={0.85} />
+            <meshStandardMaterial color={roadColor} roughness={0.92} metalness={0.05} />
           </mesh>
           {/* center dashed line */}
-          <mesh position={[0, 0.02, 0]}>
-            <boxGeometry args={[0.15, 0.02, s.len + 0.1]} />
-            <meshBasicMaterial color="#ffffff" opacity={0.6} transparent />
+          <mesh position={[0, 0.025, 0]}>
+            <boxGeometry args={[0.12, 0.02, s.len + 0.1]} />
+            <meshBasicMaterial color="#ffffff" opacity={0.7} transparent />
+          </mesh>
+          {/* side lane lines */}
+          <mesh position={[trackData.width/2 - 1.2, 0.025, 0]}>
+            <boxGeometry args={[0.08, 0.02, s.len + 0.1]} />
+            <meshBasicMaterial color="#ffffff" opacity={0.5} transparent />
+          </mesh>
+          <mesh position={[-trackData.width/2 + 1.2, 0.025, 0]}>
+            <boxGeometry args={[0.08, 0.02, s.len + 0.1]} />
+            <meshBasicMaterial color="#ffffff" opacity={0.5} transparent />
           </mesh>
           {/* curbs */}
-          <mesh position={[trackData.width/2 - 0.25, 0.05, 0]}>
-            <boxGeometry args={[0.5, 0.1, s.len + 0.1]} />
-            <meshStandardMaterial color="#ff3333" />
+          <mesh position={[trackData.width/2 + 0.1, 0.05, 0]}>
+            <boxGeometry args={[0.3, 0.12, s.len + 0.1]} />
+            <meshStandardMaterial color="#e33" roughness={0.7} />
           </mesh>
-          <mesh position={[-trackData.width/2 + 0.25, 0.05, 0]}>
-            <boxGeometry args={[0.5, 0.1, s.len + 0.1]} />
-            <meshStandardMaterial color="#ffffff" />
+          <mesh position={[-trackData.width/2 - 0.1, 0.05, 0]}>
+            <boxGeometry args={[0.3, 0.12, s.len + 0.1]} />
+            <meshStandardMaterial color="#fff" roughness={0.7} />
           </mesh>
         </group>
       ))}
@@ -578,88 +662,84 @@ export default function Game({ mode, env, car, color, upgrades, track, onEnd }) 
         <BikeMesh bikeColor={bikeColor} rimColor={rimColor} number={store.numberPlate} isPlayer={true} />
       </group>
 
+      {/* exhaust smoke */}
+      {Array.from({ length: 8 }).map((_, i) => (
+        <mesh key={'smoke' + i} ref={el => { if (el) smokeRefs.current[i] = el }} visible={false}>
+          <sphereGeometry args={[1, 8, 8]} />
+          <meshBasicMaterial color="#bbbbbb" transparent opacity={0.4} depthWrite={false} />
+        </mesh>
+      ))}
+
       {/* AI bikes */}
       {Array.from({ length: aiCount }).map((_, i) => (
         <group key={'ai' + i} ref={el => { if (el) aiRefs.current[i] = el }}>
-          <group ref={el => { if (!aiWheelRefs.current[i]) aiWheelRefs.current[i] = []; }}>
-            {/* placeholder; wheels assigned below via child refs not tracked easily; skip wheel refs for AI */}
-          </group>
-          <mesh position={[0, 0.45, 0]} castShadow>
-            <boxGeometry args={[0.55, 0.35, 1.7]} />
-            <meshStandardMaterial color={(aiState.current[i]?.color) || '#888'} metalness={0.5} roughness={0.4} />
-          </mesh>
-          <mesh position={[0, 0.62, 0.1]} castShadow>
-            <boxGeometry args={[0.45, 0.2, 0.9]} />
-            <meshStandardMaterial color={(aiState.current[i]?.color) || '#888'} metalness={0.6} roughness={0.3} />
-          </mesh>
-          <mesh position={[0, 0.72, -0.45]} castShadow>
-            <boxGeometry args={[0.4, 0.12, 0.6]} />
-            <meshStandardMaterial color="#111" roughness={0.8} />
-          </mesh>
-          <mesh position={[0, 0.32, 0.85]} rotation={[0, 0, Math.PI/2]} castShadow>
-            <cylinderGeometry args={[WHEEL_R, WHEEL_R, 0.18, 12]} />
-            <meshStandardMaterial color="#222" metalness={0.7} roughness={0.3} />
-          </mesh>
-          <mesh position={[0, 0.32, -0.75]} rotation={[0, 0, Math.PI/2]} castShadow>
-            <cylinderGeometry args={[WHEEL_R, WHEEL_R, 0.22, 12]} />
-            <meshStandardMaterial color="#222" metalness={0.7} roughness={0.3} />
-          </mesh>
-          <mesh position={[0, 0.85, 0.95]} castShadow>
-            <boxGeometry args={[0.9, 0.06, 0.06]} />
-            <meshStandardMaterial color="#333" metalness={0.8} />
-          </mesh>
+          <BikeMesh bikeColor={(aiState.current[i]?.color) || '#888'} rimColor="#222" number={i+2} isPlayer={false} />
         </group>
       ))}
 
       {/* environment dressing: barriers */}
       {segments.map((s, i) => (
         <group key={'bar' + i} position={[s.mx, 0, s.mz]} rotation={[0, s.yaw, 0]}>
-          <mesh position={[trackData.width/2 + 1.2, 0.5, 0]} receiveShadow>
+          <mesh position={[trackData.width/2 + 1.2, 0.5, 0]} receiveShadow castShadow>
             <boxGeometry args={[0.4, 1, s.len + 0.1]} />
-            <meshStandardMaterial color="#666" />
+            <meshStandardMaterial color="#7a7a85" metalness={0.2} roughness={0.8} />
           </mesh>
-          <mesh position={[-trackData.width/2 - 1.2, 0.5, 0]} receiveShadow>
+          <mesh position={[-trackData.width/2 - 1.2, 0.5, 0]} receiveShadow castShadow>
             <boxGeometry args={[0.4, 1, s.len + 0.1]} />
-            <meshStandardMaterial color="#666" />
+            <meshStandardMaterial color="#7a7a85" metalness={0.2} roughness={0.8} />
           </mesh>
         </group>
       ))}
 
       {/* start area grandstands */}
-      <mesh position={[startPt.x + trackData.width, 2, startPt.z + 8]} receiveShadow castShadow>
-        <boxGeometry args={[6, 4, 20]} />
-        <meshStandardMaterial color="#445" />
+      <mesh position={[startPt.x + trackData.width + 4, 2, startPt.z + 8]} receiveShadow castShadow>
+        <boxGeometry args={[8, 4, 24]} />
+        <meshStandardMaterial color="#3a3f55" metalness={0.1} roughness={0.9} />
       </mesh>
-      <mesh position={[startPt.x - trackData.width - 6, 2, startPt.z + 8]} receiveShadow castShadow>
-        <boxGeometry args={[6, 4, 20]} />
-        <meshStandardMaterial color="#445" />
+      <mesh position={[startPt.x - trackData.width - 10, 2, startPt.z + 8]} receiveShadow castShadow>
+        <boxGeometry args={[8, 4, 24]} />
+        <meshStandardMaterial color="#3a3f55" metalness={0.1} roughness={0.9} />
       </mesh>
+      {/* sun */}
+      {!envData.night && envData.sun > 0 && (
+        <mesh position={[40, 60, 20]}>
+          <sphereGeometry args={[3, 16, 16]} />
+          <meshBasicMaterial color="#fff7d6" />
+        </mesh>
+      )}
 
       {/* trees scattered */}
       {segments.filter((_, i) => i % 3 === 0).map((s, i) => (
         <group key={'tree' + i} position={[s.mx + (i % 2 === 0 ? trackData.width + 4 : -trackData.width - 4), 0, s.mz]}>
           <mesh position={[0, 1.5, 0]} castShadow>
-            <cylinderGeometry args={[0.15, 0.2, 3, 6]} />
-            <meshStandardMaterial color="#5a3a1a" />
+            <cylinderGeometry args={[0.15, 0.22, 3, 8]} />
+            <meshStandardMaterial color="#4a2e14" roughness={0.9} />
           </mesh>
-          <mesh position={[0, 3.5, 0]} castShadow>
-            <coneGeometry args={[1.6, 3, 8]} />
-            <meshStandardMaterial color="#2d5a27" />
+          <mesh position={[0, 3.6, 0]} castShadow>
+            <coneGeometry args={[1.8, 3.2, 10]} />
+            <meshStandardMaterial color="#234d1f" roughness={0.8} />
+          </mesh>
+          <mesh position={[0, 4.6, 0]} castShadow>
+            <coneGeometry args={[1.2, 2.2, 10]} />
+            <meshStandardMaterial color="#2e6b2a" roughness={0.8} />
           </mesh>
         </group>
       ))}
 
       {/* lights */}
       <ambientLight intensity={envData.ambient} />
-      {envData.sun > 0 && <directionalLight position={[30, 50, 20]} intensity={envData.sun} castShadow shadow-mapSize={[1024, 1024]} />}
+      <hemisphereLight intensity={0.35} color="#ffffff" groundColor={envData.road} />
+      {envData.sun > 0 && (
+        <directionalLight position={[40, 60, 20]} intensity={envData.sun} castShadow shadow-mapSize={[shadowSize, shadowSize]} shadow-camera-left={-120} shadow-camera-right={120} shadow-camera-top={120} shadow-camera-bottom={-120} shadow-bias={-0.0005} />
+      )}
       {envData.night && (
         <>
           {segments.filter((_, i) => i % 2 === 0).map((s, i) => (
-            <pointLight key={'pl' + i} position={[s.mx, 6, s.mz]} color={accent} intensity={1.5} distance={40} />
+            <pointLight key={'pl' + i} position={[s.mx, 6, s.mz]} color={accent} intensity={2} distance={45} />
           ))}
         </>
       )}
-      <pointLight position={[startPt.x, 6, startPt.z]} color={accent} intensity={0.6} distance={50} />
+      <pointLight position={[startPt.x, 6, startPt.z]} color={accent} intensity={0.8} distance={60} />
     </>
   )
 }

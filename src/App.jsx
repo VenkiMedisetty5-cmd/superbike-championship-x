@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import useStore, { BIKES, TRACK_LIST, MODES } from './store'
 import { initAudio, setVolumes, startMusic, stopMusic, playClick } from './utils/audio'
 import { Canvas } from '@react-three/fiber'
+import { EffectComposer, Bloom, Vignette, SMAA, ChromaticAberration } from '@react-three/postprocessing'
 import Game from './game/Game'
 import HUD from './components/HUD'
 import PauseMenu from './components/PauseMenu'
@@ -307,6 +308,7 @@ function GameScreen() {
   const runId = useStore(s => s.runId)
   const bike = BIKES.find(b => b.id === selectedBike) || BIKES[0]
   const paused = useStore(s => s.game.paused)
+  const quality = useStore(s => s.quality)
 
   const trackId = mode === 'championship' ? (TRACK_LIST[championship.eventIndex]?.id || 'gp') : selectedTrack
 
@@ -318,8 +320,16 @@ function GameScreen() {
 
   return (
     <div className="absolute inset-0">
-      <Canvas shadows camera={{ position: [0, 5, -10], fov: 60 }}>
+      <Canvas shadows dpr={[1, 1.5]} gl={{ antialias: true, alpha: false, powerPreference: 'high-performance' }} camera={{ position: [0, 5, -10], fov: 60, near: 0.1, far: 500 }}>
         <Game key={runId} mode={mode} env={null} car={bike} color={bikeColor} upgrades={upgrades} track={trackId} onEnd={(r) => { setResult(r); setScreen('gameover') }} />
+        {quality !== 'low' && (
+          <EffectComposer multisampling={0}>
+            <Bloom intensity={0.6} luminanceThreshold={0.6} luminanceSmoothing={0.3} />
+            <ChromaticAberration offset={[0.0005, 0.0005]} />
+            <Vignette eskil={false} offset={0.3} darkness={0.6} />
+            <SMAA />
+          </EffectComposer>
+        )}
       </Canvas>
       <HUD />
       {paused && <PauseMenu />}
