@@ -1,6 +1,7 @@
 import { useRef, useState, useEffect, useMemo } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
+import { Sky, Stars, ContactShadows } from '@react-three/drei'
 import useStore, { BIKES, TRACK_LIST } from '../store'
 import { TRACKS, trackLength, nearestOnTrack, pointAtProgress } from './tracks'
 import { playCoin, playCrash, playNitro, updateEngine, startEngine, stopEngine } from '../utils/audio'
@@ -531,7 +532,7 @@ export default function Game({ mode, env, car, color, upgrades, track, onEnd }) 
         {/* chassis lower */}
         <mesh position={[0, 0.32, 0]} castShadow>
           <boxGeometry args={[0.5, 0.22, 1.85]} />
-          <meshStandardMaterial color={bikeColor} metalness={0.55} roughness={0.35} />
+          <meshStandardMaterial color={bikeColor} metalness={0.55} roughness={0.35} clearcoat={0.7} clearcoatRoughness={0.2} />
         </mesh>
         {/* engine block */}
         <mesh position={[0, 0.28, 0.1]} castShadow>
@@ -541,7 +542,7 @@ export default function Game({ mode, env, car, color, upgrades, track, onEnd }) 
         {/* tank */}
         <mesh position={[0, 0.58, 0.05]} castShadow>
           <boxGeometry args={[0.4, 0.22, 0.95]} />
-          <meshStandardMaterial color={bikeColor} metalness={0.6} roughness={0.3} />
+          <meshStandardMaterial color={bikeColor} metalness={0.6} roughness={0.3} clearcoat={0.7} clearcoatRoughness={0.2} />
         </mesh>
         {/* seat */}
         <mesh position={[0, 0.68, -0.5]} castShadow>
@@ -551,7 +552,7 @@ export default function Game({ mode, env, car, color, upgrades, track, onEnd }) 
         {/* tail */}
         <mesh position={[0, 0.55, -0.85]} castShadow>
           <boxGeometry args={[0.3, 0.18, 0.35]} />
-          <meshStandardMaterial color={bikeColor} metalness={0.5} roughness={0.35} />
+          <meshStandardMaterial color={bikeColor} metalness={0.5} roughness={0.35} clearcoat={0.7} clearcoatRoughness={0.2} />
         </mesh>
         {/* front wheel + tire */}
         <group position={[0, 0.32, 0.85]}>
@@ -610,6 +611,16 @@ export default function Game({ mode, env, car, color, upgrades, track, onEnd }) 
 
   return (
     <>
+      {/* sky */}
+      {!envData.night && (
+        <Sky sunPosition={[40, 60, 20]} turbidity={8} rayleigh={2} mieCoefficient={0.005} mieDirectionalG={0.8} />
+      )}
+      {envData.night && <Stars radius={200} depth={60} count={4000} factor={4} fade speed={0.5} />}
+      {/* ground plane */}
+      <mesh rotation={[-Math.PI/2, 0, 0]} position={[0, -0.25, 0]} receiveShadow>
+        <planeGeometry args={[600, 600]} />
+        <meshStandardMaterial color={envData.night ? '#0a0a18' : (envData.sky === '#ff9966' ? '#c9a46a' : '#3a6b3a')} roughness={0.95} />
+      </mesh>
       {/* road */}
       {segments.map(s => (
         <group key={s.key} position={[s.mx, 0, s.mz]} rotation={[0, s.yaw, 0]}>
@@ -657,6 +668,8 @@ export default function Game({ mode, env, car, color, upgrades, track, onEnd }) 
         </mesh>
       ))}
 
+      {/* contact shadows */}
+      {!envData.night && <ContactShadows position={[0, 0, 0]} opacity={0.45} scale={200} blur={2.5} far={12} />}
       {/* player bike */}
       <group ref={el => { if (el) playerBikeRef.current = el }}>
         <BikeMesh bikeColor={bikeColor} rimColor={rimColor} number={store.numberPlate} isPlayer={true} />
@@ -708,6 +721,34 @@ export default function Game({ mode, env, car, color, upgrades, track, onEnd }) 
         </mesh>
       )}
 
+      {/* light poles */}
+      {segments.filter((_, i) => i % 2 === 0).map((s, i) => (
+        <group key={'pole' + i} position={[s.mx + (i % 2 === 0 ? trackData.width/2 + 1.6 : -trackData.width/2 - 1.6), 0, s.mz]}>
+          <mesh position={[0, 2.5, 0]} castShadow>
+            <cylinderGeometry args={[0.08, 0.12, 5, 8]} />
+            <meshStandardMaterial color="#555" metalness={0.6} roughness={0.4} />
+          </mesh>
+          {envData.night && (
+            <mesh position={[0, 5.2, 0]}>
+              <sphereGeometry args={[0.25, 12, 12]} />
+              <meshStandardMaterial color={accent} emissive={accent} emissiveIntensity={2} />
+            </mesh>
+          )}
+        </group>
+      ))}
+      {/* tire walls at corners */}
+      {segments.filter((_, i) => i % 4 === 0).map((s, i) => (
+        <group key={'tire' + i} position={[s.mx + (i % 2 === 0 ? trackData.width/2 + 0.6 : -trackData.width/2 - 0.6), 0.35, s.mz]}>
+          <mesh castShadow>
+            <torusGeometry args={[0.45, 0.18, 8, 16]} />
+            <meshStandardMaterial color="#1a1a1a" roughness={0.9} />
+          </mesh>
+          <mesh position={[0.9, 0, 0]} castShadow>
+            <torusGeometry args={[0.45, 0.18, 8, 16]} />
+            <meshStandardMaterial color="#1a1a1a" roughness={0.9} />
+          </mesh>
+        </group>
+      ))}
       {/* trees scattered */}
       {segments.filter((_, i) => i % 3 === 0).map((s, i) => (
         <group key={'tree' + i} position={[s.mx + (i % 2 === 0 ? trackData.width + 4 : -trackData.width - 4), 0, s.mz]}>
